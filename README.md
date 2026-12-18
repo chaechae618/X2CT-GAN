@@ -1,105 +1,145 @@
-# 🧠 X2CT-GAN: Reconstructing 3D CT from 2D X-ray Views  
-📘 Re-implementation of the X2CT-GAN paper  
-📝 Paper: "Reconstructing 3D CT Volumes from Orthogonal 2D X-ray Views using GAN"
+# X2CT-GAN re-implementation: a 3D CT volume from two X-rays
 
----
+A PyTorch re-implementation of X2CT-GAN (Ying et al., CVPR 2019).
+It reconstructs a 3D chest CT volume from just two orthogonal X-rays, one frontal and one lateral.
+I wrote every part of the pipeline from the paper:
+- DICOM-to-HDF5 preprocessing.
+- Two 2D encoders that lift their features into 3D.
+- A fusion block that aligns the two views, and a 3D decoder.
+- A 3D PatchGAN discriminator.
+- An LSGAN, L1 and projection loss.
+- PSNR, MAE and SSIM metrics.
 
-## 📌 Overview  
-This project implements **X2CT-GAN**, a generative adversarial network designed to reconstruct **3D CT volumes** using only **two orthogonal 2D X-ray images** (frontal and lateral).  
-The model reduces radiation exposure and cost by replacing hundreds of X-ray projections traditionally required for CT reconstruction with just two views.
+The pipeline runs end to end on one LIDC-IDRI patient.
+It has **not yet been evaluated on held-out patients**, so this repository makes no accuracy claim.
+The Evaluation section says why and lays out the protocol to get one.
 
----
+| | |
+|---|---|
+| Where | Artificial Intelligence Application (AIA) Lab, Hongik University, research intern |
+| When | 2024 (uploaded in July 2025) |
+| My role | Paper study and full re-implementation: preprocessing, generator, discriminator, losses, training and test loops |
+| Data | LIDC-IDRI (public chest CT collection, The Cancer Imaging Archive), not redistributed here |
 
-## 🧩 Motivation  
-- Traditional CT: requires 180~1000 X-ray projections from multiple angles → high radiation + cost  
-- X2CT-GAN: generates 3D volumes from **just 2 X-rays** using GAN, solving **2D → 3D dimensional expansion**  
-- Introduces feature fusion, multiple loss functions, and 3D-aware upsampling to achieve high-quality reconstructions  
+## Why this project
 
----
+A CT scan gives a 3D view of the body but is built from hundreds of projections, with the radiation dose and cost that implies.
+A chest X-ray is cheap and low-dose but flattens everything onto one plane.
+X2CT-GAN asks whether two X-rays at right angles carry enough information for a network to infer the missing depth.
+If so, a rough 3D view becomes available where only radiography is possible: screening, follow-up scans, or settings without a CT scanner.
 
-## 🧠 Key Features
+I took it on in the lab for a second reason.
+It is a clean example of the hardest kind of generative problem: going up a dimension.
+To re-implement it, I had to understand how 2D features are expanded into a volume, how two views are aligned in 3D, and how a projection loss ties the output back to the input.
+That understanding does not come from reading the paper alone.
 
-- 🧾 Uses **only two orthogonal X-rays** (frontal + lateral)  
-- 🔄 Learns to infer missing depth (Z-axis) using a **2D-to-3D generator**  
-- 🧬 Combines **MSE Loss**, **Projection Loss**, and **Adversarial Loss**  
-- 🧠 Introduces **feature fusion** across views using multi-connection modules (A, B, C)
+## Design decisions
 
----
+| Decision | Alternative we rejected | Why |
+|---|---|---|
+| Two separate 2D encoders, one per view | One encoder over both images stacked as channels | The views see the body along different axes. Stacking them as channels would mix pixels that do not correspond to the same anatomy |
+| Connection B: expand each 2D feature map into a pseudo-3D block, then refine with 3D convolutions | A fully connected reshape alone | It keeps spatial structure along the two axes the view does see. The network only has to infer the missing axis |
+| Connection C: permute the lateral block so that its axes match the frontal one, then fuse with 3D convolutions | Plain averaging of the two blocks | Without the permutation, "depth" in one view would be added to "width" in the other |
+| LSGAN + L1 (weight 100) + projection loss (weight 10) | Adversarial loss alone | L1 anchors the voxel values and the GAN term sharpens texture. The projection term checks that the volume, projected back, looks like the input X-rays |
+| 3D PatchGAN discriminator (3 layers) | A global discriminator | It judges local realism of patches, which suits volumes that are far larger than one decision can cover |
+| HDF5 per patient: CT volume plus both X-rays | Loading DICOM on the fly | DICOM decoding and resampling to 1 mm spacing are slow, so they should run once |
+| Adam 2e-4, betas (0.5, 0.999), batch 1 | The PyTorch defaults | The paper's learning rate and beta1, kept so that results could be compared. The paper's linear decay is configured (`n_epochs_decay`) but not yet attached to a scheduler |
 
-## 🏗 Network Architecture
+## How it works
 
-### 🎯 Generator (G)
+```mermaid
+flowchart LR
+    A["frontal X-ray 256"] --> C["2D encoder A"]
+    B["lateral X-ray 256"] --> D["2D encoder B"]
+    C --> E["Connection B<br/>2D to 3D"]
+    D --> F["Connection B<br/>2D to 3D"]
+    F --> G["permute axes"]
+    E --> H["Connection C<br/>3D fusion"]
+    G --> H
+    H --> I["3D decoder"]
+    I --> J["CT volume 256 cubed"]
+    J --> K["3D PatchGAN D"]
+    J --> L["mean projection<br/>vs input X-rays"]
+```
 
-- Two parallel 2D encoders for frontal and lateral X-rays
-- Feature fusion modules:
-  - **Connection A**: Global structure (Fully Connected → 3D reshape)  
-  - **Connection B**: Local feature expansion (2D → pseudo-3D → true 3D)  
-  - **Connection C**: Spatial alignment of orthogonal views (Permute & Average)
-- 3D decoder to generate final CT volume using 3D upsampling and convolutions
+## Installation and usage
 
-### 🧪 Discriminator (D)
+```bash
+pip install torch numpy h5py pydicom SimpleITK scipy matplotlib tqdm
+```
 
-- 3D Patch-based discriminator  
-- Takes either reconstructed CT or projected 2D X-ray  
-- Learns to distinguish real vs. fake CT volumes or projections
+1. Download LIDC-IDRI from The Cancer Imaging Archive.
+2. Set the CT series and X-ray paths in `notebooks/06_full_pipeline.ipynb` (step 1). It resamples to 1 mm, crops or pads to 256 and writes one HDF5 file per patient.
+3. Run the remaining steps of the same notebook: networks, training, test and visualisation.
+4. Use `eval/volume_metrics.py` for a patient-level split, 3D SSIM and the mean-volume baseline (self-check: `python eval/volume_metrics.py`).
 
----
+Notebooks 01 to 05 are the earlier step-by-step versions of each component.
+They are kept to show how the design evolved.
 
-## 🧮 Loss Functions
+## Evaluation
 
-| Loss Type           | Purpose                                                        |
-|---------------------|----------------------------------------------------------------|
-| 🧠 MSE Loss          | Aligns reconstructed CT with ground truth voxel-by-voxel       |
-| 🎯 Projection Loss   | Projects reconstructed CT → 2D and compares with input X-rays  |
-| 🔍 Adversarial Loss  | Ensures realism of generated CT using GAN                     |
-| 📦 Total Objective   | Weighted sum of above three losses                             |
+### What exists today
 
----
+The notebooks were run on Colab, and no outputs were saved with them.
+More importantly, every dataset in the final pipeline is built from the same patient:
 
-## 🧪 Dataset
+```python
+train_dataset = SimpleX2CTDataset(ct_volume, xray_front, xray_side)
+val_dataset   = SimpleX2CTDataset(ct_volume, xray_front, xray_side)
+test_dataset  = SimpleX2CTDataset(ct_volume, xray_front, xray_side)
+```
 
-- **CT Volume**: LIDC-IDRI Dataset (~1018 chest CT scans)  
-- **Synthetic X-rays**: Generated using **DRR** (Digitally Reconstructed Radiographs)  
-- **Real X-rays**: 200 collected samples used to train **CycleGAN** to convert synthetic X-rays → realistic appearance
+Any PSNR or SSIM this run prints is training fit on LIDC-IDRI-0001, not reconstruction quality.
+A model that memorizes the one volume scores PSNR = infinity and SSIM = 1.
+What such a run is good for is checking that the components fit together.
+It checks that two 256 x 256 images become a 256-cubed volume, that the three losses back-propagate and that checkpoints save and load.
+The notebook also contains a version that trains on random tensors for exactly this purpose.
 
----
+### Three design issues found while writing this up
 
-## 🔄 Data Generation Pipeline
+1. **The X-rays are not projections of the CT.** The two inputs are the patient's own radiographs from a separate DICOM series. The paper instead computes DRRs from each CT, so input and target share one geometry, and uses CycleGAN to bridge the style gap to real X-rays. With real radiographs taken standing and a CT taken lying down, the projection loss compares images that do not line up.
+2. **The intensity window hides the lungs.** The CT is clipped to a soft-tissue window (level 40, width 400, so -160 to 240 HU). Lung tissue, most of what a chest X-ray shows, lies far below -160 HU and becomes one flat value. The generator is never asked to reconstruct it.
+3. **The projection is a mean, not a ray-cast.** Averaging voxels along one axis is a reasonable stand-in for a parallel-beam DRR. It should be named as such when comparing with the paper.
 
-1. CT volumes → DRR → Frontal + Lateral synthetic X-rays  
-2. CycleGAN: Makes synthetic X-rays look realistic using unpaired real X-ray dataset  
-3. X2CT-GAN: Takes 2 X-rays → generates 3D CT volume  
-4. Projected CT used to match input X-rays (Projection Loss)  
-5. Final volume evaluated using Discriminator (Adversarial Loss)
+### The protocol that would produce a real number
 
----
+`eval/volume_metrics.py` implements it:
+1. Split by patient into train, validation and test sets, never by slice.
+2. Report MAE, PSNR and local 3D SSIM on the test patients.
+3. Always report the **mean-of-training volume** next to the model.
 
-## ⚙️ Training Details
+The baseline matters.
+On synthetic phantoms in the self-check, the plain average of the training volumes scores better MAE and SSIM (0.0115 and 0.928) than a sharp reconstruction with slight noise (0.0155 and 0.534).
+Without that baseline in the table, a blurry model can look good.
 
-- Optimizer: `Adam`  
-  - Learning rate: `2e-4`  
-  - β₁: `0.5`, β₂: `0.99`  
-- Epochs: `100`  
-  - After 50 epochs → Linear Learning Rate Decay  
-- Normalization: `InstanceNorm`  
-- Discriminator: 3D PatchGAN with Conv3D + ReLU  
+## What came next
 
----
+The re-implementation taught me the 2D-to-3D machinery and, more lastingly, how easy it is to evaluate a generative model on the data it was fitted to.
+Both lessons carried into my later work.
+The DGIST projects ([Needle-insertion-force-prediction](https://github.com/chaechae618/Needle-insertion-force-prediction), [Medical-Robotic-Arm-Segmentation](https://github.com/chaechae618/Medical-Robotic-Arm-Segmentation)) are about medical signals and images.
+Each of their write-ups starts from "which samples were held out?".
 
-## 🧠 Technical Stack
+Roadmap:
+1. Generate DRRs from each CT (frontal and lateral, parallel or cone beam) so that inputs and targets align.
+2. Normalise HU over a wide range that keeps the lungs, for example -1000 to 1000.
+3. Train on at least several hundred LIDC-IDRI patients with a patient-level split, and report the protocol above with the mean baseline.
+4. Add an ablation with a single view against two views, to reproduce the paper's main claim on my own pipeline.
 
-- `PyTorch`, `NumPy`, `OpenCV`  
-- `DRR generation`, `CycleGAN`, `3D CNN`, `Transposed Conv3D`  
-- Visualizations: `Matplotlib`, `Seaborn`, `Tensorboard`
+## Repository layout
 
----
+```
+notebooks/01_data_preprocessing.ipynb     DICOM CT and X-ray loading, resampling, cropping
+notebooks/02_image_pool_and_metrics.ipynb image pool for the discriminator, MSE, PSNR, cosine similarity
+notebooks/03_losses.ipynb                 GAN, WGAN-GP and reconstruction losses
+notebooks/04_model_definition.ipynb       first generator and discriminator, after the official module names
+notebooks/05_training.ipynb               early training loop and loss-weight experiments
+notebooks/06_full_pipeline.ipynb          consolidated pipeline: preprocessing to visualisation
+eval/volume_metrics.py                    patient split, MAE, PSNR, 3D SSIM, mean baseline
+docs/JOURNEY.md                           how the implementation evolved
+```
 
-## 🎯 Highlights
+## What I learned
 
-- ✅ Dimensional expansion: 2D → 3D mapping successfully achieved  
-- ✅ Projection consistency ensures alignment between CT and original X-rays  
-- ✅ Dual-view X-rays significantly outperform single-view X-ray reconstruction  
-- ✅ CT volumes are quantitatively and qualitatively similar to ground truth  
-
----
-
+Implementing a paper and reproducing it are different milestones.
+I reached the first: every block works and the shapes are right.
+Reaching the second needs aligned data, the right intensity window and a test set of patients the model has never seen.
