@@ -50,6 +50,7 @@ I took it on for a second reason: it is the hardest kind of generative problem, 
 ## 🏗️ Architecture
 
 ```mermaid
+%%{init: {"htmlLabels": false}}%%
 flowchart LR
     F(["🩻 Frontal X-ray"]):::input --> E1["🧱 2D encoder A"]:::ai
     L(["🩻 Lateral X-ray"]):::input --> E2["🧱 2D encoder B"]:::ai
