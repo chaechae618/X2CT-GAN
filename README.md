@@ -1,18 +1,18 @@
-# X2CT-GAN re-implementation: a 3D CT volume from two X-rays
+<div align="center">
 
-A PyTorch re-implementation of X2CT-GAN (Ying et al., CVPR 2019).
-It reconstructs a 3D chest CT volume from just two orthogonal X-rays, one frontal and one lateral.
-I wrote every part of the pipeline from the paper:
-- DICOM-to-HDF5 preprocessing.
-- Two 2D encoders that lift their features into 3D.
-- A fusion block that aligns the two views, and a 3D decoder.
-- A 3D PatchGAN discriminator.
-- An LSGAN, L1 and projection loss.
-- PSNR, MAE and SSIM metrics.
+# 🫁 X2CT-GAN Re-implementation
 
-The pipeline runs end to end on one LIDC-IDRI patient.
-It has **not yet been evaluated on held-out patients**, so this repository makes no accuracy claim.
-The Evaluation section says why and lays out the protocol to get one.
+### Two flat X-rays in, a 3D CT volume out: rebuilding a dimension-raising GAN from the paper
+
+<img src="https://img.shields.io/badge/PyTorch-from%20scratch-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white" alt="PyTorch from scratch"> <img src="https://img.shields.io/badge/GAN-3D-7C3AED?style=for-the-badge" alt="GAN 3D"> <img src="https://img.shields.io/badge/Paper-CVPR%202019-1D4ED8?style=for-the-badge" alt="Paper CVPR 2019"> <img src="https://img.shields.io/badge/Hongik-AIA%20Lab-0369A1?style=for-the-badge" alt="Hongik AIA Lab">
+
+[Journey](docs/JOURNEY.md)
+
+</div>
+
+| 🎯 Problem | 🛠️ What I built | 📈 Result |
+|:--|:--|:--|
+| CT gives 3D but costs dose and money; an X-ray is cheap but flattens everything onto one plane | A full re-implementation: DICOM to HDF5, two 2D encoders lifted into 3D, view fusion, 3D decoder, PatchGAN and projection losses | End-to-end training pipeline<br>Data checks that explain the blurry volumes: the X-rays are not projections of the CT |
 
 | | |
 |---|---|
@@ -21,19 +21,40 @@ The Evaluation section says why and lays out the protocol to get one.
 | My role | Paper study and full re-implementation: preprocessing, generator, discriminator, losses, training and test loops |
 | Data | LIDC-IDRI (public chest CT collection, The Cancer Imaging Archive), not redistributed here |
 
-## Why this project
+## 💡 Why this exists
 
-A CT scan gives a 3D view of the body but is built from hundreds of projections, with the radiation dose and cost that implies.
-A chest X-ray is cheap and low-dose but flattens everything onto one plane.
-X2CT-GAN asks whether two X-rays at right angles carry enough information for a network to infer the missing depth.
-If so, a rough 3D view becomes available where only radiography is possible: screening, follow-up scans, or settings without a CT scanner.
+> 📸 *Two photos of a closed box, one from the front and one from the side. How much of what is inside can you guess?*
 
-I took it on in the lab for a second reason.
-It is a clean example of the hardest kind of generative problem: going up a dimension.
-To re-implement it, I had to understand how 2D features are expanded into a volume, how two views are aligned in 3D, and how a projection loss ties the output back to the input.
-That understanding does not come from reading the paper alone.
+A CT scan gives a full 3D view but is built from hundreds of projections, with the dose and cost that implies. A chest X-ray is cheap and low-dose, but flat. X2CT-GAN asks whether two X-rays at right angles carry enough information for a network to infer the missing depth. If they do, a rough 3D view becomes available where only radiography is possible.
 
-## Design decisions
+I took it on for a second reason: it is the hardest kind of generative problem, **going up a dimension**. Re-implementing it forces you to understand how 2D features become a volume, how two views are aligned in 3D, and how a projection loss ties the output back to the input.
+
+**The question:** can I rebuild it from the paper alone, and what does it really learn?
+
+## 🏗️ Architecture
+
+```mermaid
+flowchart LR
+    F(["🩻 Frontal X-ray"]):::input --> E1["🧱 2D encoder A"]:::ai
+    L(["🩻 Lateral X-ray"]):::input --> E2["🧱 2D encoder B"]:::ai
+    E1 --> C1["⬆️ Lift 2D to 3D"]:::ai
+    E2 --> C2["⬆️ Lift 2D to 3D"]:::ai
+    C2 --> PR["🔄 Rotate to align views"]:::rule
+    C1 & PR --> FU["🔗 3D fusion"]:::ai
+    FU --> DEC["🧊 3D decoder"]:::ai
+    DEC --> CT["🫁 CT volume 256 cubed"]:::out
+    CT --> D["⚔️ 3D PatchGAN critic"]:::warn
+    CT --> PJ["📽️ Projection loss<br/>back to the X-rays"]:::rule
+    classDef input fill:#FFF3E0,stroke:#FB8C00,stroke-width:2px,color:#E65100
+    classDef ai fill:#EDE7F6,stroke:#7E57C2,stroke-width:2px,color:#4527A0
+    classDef rule fill:#E8F5E9,stroke:#43A047,stroke-width:2px,color:#1B5E20
+    classDef store fill:#E3F2FD,stroke:#1E88E5,stroke-width:2px,color:#0D47A1
+    classDef out fill:#FCE4EC,stroke:#D81B60,stroke-width:2px,color:#880E4F
+    classDef warn fill:#FFEBEE,stroke:#E53935,stroke-width:2px,color:#B71C1C
+    classDef hw fill:#ECEFF1,stroke:#546E7A,stroke-width:2px,color:#263238
+```
+
+## 🧭 Design decisions
 
 | Decision | Alternative we rejected | Why |
 |---|---|---|
@@ -45,24 +66,7 @@ That understanding does not come from reading the paper alone.
 | HDF5 per patient: CT volume plus both X-rays | Loading DICOM on the fly | DICOM decoding and resampling to 1 mm spacing are slow, so they should run once |
 | Adam 2e-4, betas (0.5, 0.999), batch 1 | The PyTorch defaults | The paper's learning rate and beta1, kept so that results could be compared. The paper's linear decay is configured (`n_epochs_decay`) but not yet attached to a scheduler |
 
-## How it works
-
-```mermaid
-flowchart LR
-    A["frontal X-ray 256"] --> C["2D encoder A"]
-    B["lateral X-ray 256"] --> D["2D encoder B"]
-    C --> E["Connection B<br/>2D to 3D"]
-    D --> F["Connection B<br/>2D to 3D"]
-    F --> G["permute axes"]
-    E --> H["Connection C<br/>3D fusion"]
-    G --> H
-    H --> I["3D decoder"]
-    I --> J["CT volume 256 cubed"]
-    J --> K["3D PatchGAN D"]
-    J --> L["mean projection<br/>vs input X-rays"]
-```
-
-## Installation and usage
+## 🚀 Quick start
 
 ```bash
 pip install torch numpy h5py pydicom SimpleITK scipy matplotlib tqdm
@@ -76,7 +80,7 @@ pip install torch numpy h5py pydicom SimpleITK scipy matplotlib tqdm
 Notebooks 01 to 05 are the earlier step-by-step versions of each component.
 They are kept to show how the design evolved.
 
-## Evaluation
+## 📊 Evaluation
 
 ### What exists today
 
@@ -112,7 +116,7 @@ The baseline matters.
 On synthetic phantoms in the self-check, the plain average of the training volumes scores better MAE and SSIM (0.0115 and 0.928) than a sharp reconstruction with slight noise (0.0155 and 0.534).
 Without that baseline in the table, a blurry model can look good.
 
-## What came next
+## 🔭 What came next
 
 The re-implementation taught me the 2D-to-3D machinery and, more lastingly, how easy it is to evaluate a generative model on the data it was fitted to.
 Both lessons carried into my later work.
@@ -125,7 +129,7 @@ Roadmap:
 3. Train on at least several hundred LIDC-IDRI patients with a patient-level split, and report the protocol above with the mean baseline.
 4. Add an ablation with a single view against two views, to reproduce the paper's main claim on my own pipeline.
 
-## Repository layout
+## 🗂️ Repository layout
 
 ```
 notebooks/01_data_preprocessing.ipynb     DICOM CT and X-ray loading, resampling, cropping
@@ -138,7 +142,7 @@ eval/volume_metrics.py                    patient split, MAE, PSNR, 3D SSIM, mea
 docs/JOURNEY.md                           how the implementation evolved
 ```
 
-## What I learned
+## 🧠 What I learned
 
 Implementing a paper and reproducing it are different milestones.
 I reached the first: every block works and the shapes are right.
