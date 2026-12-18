@@ -4,3 +4,8 @@ __pycache__/
 *.h5
 *.npy
 checkpoints/
+
+# local secrets: never commit
+.env
+.env.*
+!.env.example
