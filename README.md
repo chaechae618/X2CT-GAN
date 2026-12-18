@@ -12,7 +12,7 @@
 
 | 🎯 Problem | 🛠️ What I built | 📈 Result |
 |:--|:--|:--|
-| CT gives 3D but costs dose and money; an X-ray is cheap but flattens everything onto one plane | A full re-implementation: DICOM to HDF5, two 2D encoders lifted into 3D, view fusion, 3D decoder, PatchGAN and projection losses | End-to-end training pipeline<br>Data checks that explain the blurry volumes: the X-rays are not projections of the CT |
+| CT gives 3D but costs dose and money; an X-ray is cheap but flattens everything onto one plane | A full re-implementation: DICOM to HDF5, two 2D encoders lifted into 3D, view fusion, 3D decoder, PatchGAN and projection losses | Runs end to end on one LIDC-IDRI patient<br>No held-out evaluation yet, so **no accuracy claim**<br>Found that the inputs are real radiographs, not projections of the CT as in the paper |
 
 | | |
 |---|---|
@@ -20,6 +20,22 @@
 | When | 2024 (uploaded in July 2025) |
 | My role | Paper study and full re-implementation: preprocessing, generator, discriminator, losses, training and test loops |
 | Data | LIDC-IDRI (public chest CT collection, The Cancer Imaging Archive), not redistributed here |
+
+## 📌 Overview
+
+A PyTorch re-implementation of X2CT-GAN (Ying et al., CVPR 2019).
+It reconstructs a 3D chest CT volume from just two orthogonal X-rays, one frontal and one lateral.
+I wrote every part of the pipeline from the paper:
+- DICOM-to-HDF5 preprocessing.
+- Two 2D encoders that lift their features into 3D.
+- A fusion block that aligns the two views, and a 3D decoder.
+- A 3D PatchGAN discriminator.
+- An LSGAN, L1 and projection loss.
+- PSNR, MAE and SSIM metrics.
+
+The pipeline runs end to end on one LIDC-IDRI patient.
+It has **not yet been evaluated on held-out patients**, so this repository makes no accuracy claim.
+The Evaluation section says why and lays out the protocol to get one.
 
 ## 💡 Why this exists
 
